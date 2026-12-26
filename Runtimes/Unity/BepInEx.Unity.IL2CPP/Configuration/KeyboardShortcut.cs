@@ -76,7 +76,12 @@ public struct KeyboardShortcut
     /// <summary>
     ///     Modifiers of the key combination, if any.
     /// </summary>
-    public IEnumerable<KeyCode> Modifiers => _allKeys?.Skip(1) ?? Enumerable.Empty<KeyCode>();
+    public IEnumerable<KeyCode> Modifiers => _allKeys is { Length: > 1 } ? _allKeys.Skip(1) : Array.Empty<KeyCode>();
+
+    /// <summary>
+    ///     Read the modifier keys without allocating an iterator when polling a shortcut.
+    /// </summary>
+    public ReadOnlySpan<KeyCode> GetModifiersSpan() => _allKeys is { Length: > 1 } ? _allKeys.AsSpan(1) : default;
 
     /// <summary>
     ///     Attempt to deserialize key combination from the string.
@@ -140,19 +145,21 @@ public struct KeyboardShortcut
 
     private bool ModifierKeyTest()
     {
-        var allKeys = _allKeys;
-        var mainKey = MainKey;
-
-        var allModifiersPressed = allKeys.All(c => c == mainKey || UnityInput.Current.GetKey(c));
-        if (!allModifiersPressed) return false;
+        var input = UnityInput.Current;
+        foreach (var key in GetModifiersSpan())
+            if (!input.GetKey(key))
+                return false;
 
         // Lazy init to make sure the game is initialized, and we're in main thread before calling UnityInput.Current
-        modifierBlockKeyCodes ??= UnityInput.Current.SupportedKeyCodes.Except([KeyCode.Mouse0, KeyCode.Mouse1,
+        modifierBlockKeyCodes ??= input.SupportedKeyCodes.Except([KeyCode.Mouse0, KeyCode.Mouse1,
             KeyCode.Mouse2, KeyCode.Mouse3, KeyCode.Mouse4, KeyCode.Mouse5, KeyCode.Mouse6, KeyCode.None
         ]).ToArray();
 
-        bool noOtherModifiersPressed = modifierBlockKeyCodes.All(c => !UnityInput.Current.GetKey(c) || allKeys.Contains(c));
-        return noOtherModifiersPressed;
+        foreach (var key in modifierBlockKeyCodes)
+            if (input.GetKey(key) && Array.IndexOf(_allKeys, key) < 0)
+                return false;
+
+        return true;
     }
 
     /// <inheritdoc />
@@ -166,7 +173,7 @@ public struct KeyboardShortcut
     /// <inheritdoc />
     public override bool Equals(object obj) =>
         obj is KeyboardShortcut shortcut && MainKey == shortcut.MainKey &&
-        Modifiers.SequenceEqual(shortcut.Modifiers);
+        GetModifiersSpan().SequenceEqual(shortcut.GetModifiersSpan(), EqualityComparer<KeyCode>.Default);
 
     /// <inheritdoc />
     public override int GetHashCode()
